@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Scene Partners</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles */
+        body {
+            font-family: "Inter", sans-serif;
+            background-color: #f3f4f6; /* Light Gray (Gray 100) */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+        .game-container {
+            background-color: #ffffff; /* White inner container */
+            border-radius: 16px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.15); 
+            padding: 30px;
+            width: 100%;
+            max-width: 800px;
+            text-align: center;
+        }
+        .card {
+            background-color: #ffffff; /* White card background */
+            color: #1f2937; /* Dark text */
+            border-radius: 12px;
+            padding: 15px;
+            cursor: pointer;
+            user-select: none;
+            transition: all 0.2s ease-in-out;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            font-weight: 600;
+            font-size: 0.95rem;
+            min-height: 80px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            border: 3px solid transparent;
+        }
+        .card:hover:not(.selected):not(.matched) {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 10px rgba(0, 0, 0, 0.15);
+            border-color: #99f6e4; /* Teal 300 hover border */
+        }
+        .card.selected {
+            /* Teal/Green for Selection Highlight */
+            background-color: #99f6e4; /* Teal 300 equivalent */
+            color: #1f2937; /* Dark text for contrast */
+            border-color: #0d9488; /* Teal 600 equivalent */
+            transform: scale(1.02);
+            box-shadow: 0 6px 12px rgba(20, 184, 166, 0.4); 
+        }
+        .card.matched {
+            /* Richer Green for Match Confirmation */
+            background-color: #059669; /* Emerald 600 */
+            color: white;
+            cursor: default;
+            /* Important: ONLY Movie cards will be marked matched and removed */
+            pointer-events: none; 
+            border-color: #10b981; /* Emerald 500 */
+            animation: match-flash 0.5s;
+        }
+        @keyframes match-flash {
+            0% { transform: scale(1); opacity: 1; }
+            50% { transform: scale(1.05); opacity: 0.8; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        /* Custom feedback colors remain consistent */
+        .feedback-message.correct {
+            color: #059669; /* Emerald 600 */
+        }
+        .feedback-message.incorrect {
+            color: #dc2626; /* Red 600 */
+        }
+    </style>
+</head>
+<body>
+    <div class="game-container">
+        <h1 class="text-3xl font-extrabold text-gray-800 mb-2">Scene Partners</h1>
+        <p class="text-gray-600 mb-6">Match the Actors to the Movie (4 cards per match). Be aware, actors can be used multiple times!</p>
+
+        <div class="flex justify-between items-center mb-6">
+            <!-- Score color -->
+            <div id="scoreDisplay" class="text-2xl font-bold text-emerald-600">Score: 0 / 4</div>
+            
+            <!-- Button Container (Kept Black) -->
+            <div class="flex space-x-3">
+                <button id="shuffleBtn" class="bg-gray-900 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded-lg shadow-md transition duration-200">
+                    Shuffle Cards
+                </button>
+                <button id="resetBtn" class="bg-gray-900 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded-lg shadow-md transition duration-200">
+                    New Game
+                </button>
+            </div>
+        </div>
+
+        <div id="gameGrid" class="grid grid-cols-4 gap-4">
+            <!-- Cards will be inserted here by JavaScript -->
+        </div>
+
+        <p id="feedback" class="feedback-message mt-6 h-8"></p>
+    </div>
+
+    <script type="module">
+        // --- Game Data (4 Movies, 3 Actors each. Note: Brad Pitt is no longer shared, but actor reusability is maintained) ---
+        const MATCH_GROUPS = {
+            "Inception": ["Leonardo DiCaprio", "Joseph Gordon-Levitt", "Marion Cotillard"],
+            "Ocean's Eleven": ["George Clooney", "Brad Pitt", "Julia Roberts"], 
+            "The Matrix": ["Keanu Reeves", "Laurence Fishburne", "Carrie-Anne Moss"], // SWITCHED from Fight Club
+            "The Grand Budapest Hotel": ["Ralph Fiennes", "Tony Revolori", "Adrien Brody"]
+        };
+        
+        // Unrelated actor who is not part of any group
+        const UNRELATED_ACTOR = "Tom Hanks";
+
+        const MATCH_KEYS = Object.keys(MATCH_GROUPS);
+        let allCards = []; 
+        let selectedCards = [];
+        let matchedGroups = 0;
+        let gameActive = false;
+
+        // --- DOM Elements ---
+        const gameGrid = document.getElementById('gameGrid');
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        const feedback = document.getElementById('feedback');
+        const resetBtn = document.getElementById('resetBtn');
+        const shuffleBtn = document.getElementById('shuffleBtn');
+
+        // --- Utility Functions ---
+
+        // Simple shuffle function (Fisher-Yates)
+        function shuffle(array) {
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]];
+            }
+        }
+
+        function createInitialCards() {
+            const finalCards = [];
+            let idCounter = 0;
+            const uniqueActors = {}; // Key: Actor Name, Value: { groups: [], id: number }
+
+            // 1. Create Movie Cards
+            for (const movie in MATCH_GROUPS) {
+                finalCards.push({ id: idCounter++, text: movie, type: 'movie', group: movie, isMatched: false });
+
+                // 2. Populate Unique Actors list
+                MATCH_GROUPS[movie].forEach(actor => {
+                    if (!uniqueActors[actor]) {
+                        // Assign a unique ID to the actor if seen for the first time
+                        uniqueActors[actor] = { groups: [], id: idCounter++ };
+                    }
+                    // Track all groups the actor belongs to
+                    uniqueActors[actor].groups.push(movie);
+                });
+            }
+
+            // 3. Create Unique Actor Cards
+            for (const actorName in uniqueActors) {
+                const actorData = uniqueActors[actorName];
+                finalCards.push({ 
+                    id: actorData.id, 
+                    text: actorName, 
+                    type: 'actor', 
+                    groups: actorData.groups,
+                    // isMatched is omitted/irrelevant for actors now, as they are reusable
+                });
+            }
+            
+            // 4. ADD THE SINGLE UNRELATED ACTOR CARD
+            finalCards.push({ 
+                id: idCounter++, 
+                text: UNRELATED_ACTOR, 
+                type: 'actor', 
+                groups: ['NONE'] 
+            });
+
+            // Total cards: 4 Movies + 11 unique core actors + 1 unrelated = 16 cards.
+            return finalCards; 
+        }
+
+        // --- Game Logic ---
+
+        function updateScore(isCorrect) {
+            if (isCorrect) {
+                matchedGroups++;
+                scoreDisplay.textContent = `Score: ${matchedGroups} / ${MATCH_KEYS.length}`;
+                // Correct match feedback
+                feedback.textContent = "Nice job!";
+                feedback.classList.remove('incorrect');
+                feedback.classList.add('correct');
+            } else {
+                // Incorrect match feedback
+                feedback.textContent = "Nope, try again";
+                feedback.classList.remove('correct');
+                feedback.classList.add('incorrect');
+            }
+
+            if (matchedGroups === MATCH_KEYS.length) {
+                endGame();
+            }
+        }
+
+        function checkMatch(cards) {
+            // Match requires exactly 4 cards
+            if (cards.length !== 4) return false;
+
+            const movieCard = cards.find(c => c.type === 'movie');
+            const actorCards = cards.filter(c => c.type === 'actor');
+
+            // 1. Must have exactly 1 movie card and 3 actor cards
+            if (!movieCard || actorCards.length !== 3) return false;
+
+            const groupName = movieCard.text; // The movie name is the group name
+
+            // 2. Check if the movie has already been matched
+            if (movieCard.isMatched) return false; 
+            
+            // 3. Check if all 3 selected actors belong to that movie's group
+            const masterActors = MATCH_GROUPS[groupName];
+            
+            const allActorsCorrect = actorCards.every(card => {
+                // Check 1: The actor card must include the target movie's group in its 'groups' list
+                const actorBelongsToMovie = card.groups.includes(groupName);
+                
+                // Check 2 (Safety): Ensure the actor is one of the *correct* actors for the movie
+                const actorIsMasterPartner = masterActors.includes(card.text); 
+                
+                return actorBelongsToMovie && actorIsMasterPartner;
+            });
+
+            // 4. Ensure the selected actors are exactly the required set of 3 
+            if (allActorsCorrect) {
+                 const selectedActorNames = actorCards.map(c => c.text);
+                 // Check if the set of selected actors exactly matches the set of master actors
+                 const actorSetMatch = masterActors.length === selectedActorNames.length && 
+                                       masterActors.every(actor => selectedActorNames.includes(actor));
+                 return actorSetMatch;
+            }
+
+            return false;
+        }
+
+        function handleClick(event) {
+            if (!gameActive) return;
+
+            const cardElement = event.currentTarget;
+            const cardId = parseInt(cardElement.dataset.cardId);
+            const cardData = allCards.find(c => c.id === cardId);
+
+            // Movie cards become unclickable after match
+            if (cardData.type === 'movie' && cardData.isMatched) return;
+
+            // Toggle selection
+            if (selectedCards.includes(cardData)) {
+                // Deselect
+                selectedCards = selectedCards.filter(c => c.id !== cardId);
+                cardElement.classList.remove('selected');
+                feedback.textContent = selectedCards.length > 0 ? `Selected ${selectedCards.length} of 4 items.` : "";
+            } else if (selectedCards.length < 4) { // Max selection is 4
+                // Select
+                selectedCards.push(cardData);
+                cardElement.classList.add('selected');
+                feedback.textContent = `Selected ${selectedCards.length} of 4 items.`;
+
+                if (selectedCards.length === 4) { // Check match when 4 cards are selected
+                    gameActive = false; // Pause game until check is complete
+
+                    const isMatch = checkMatch(selectedCards);
+                    updateScore(isMatch);
+
+                    setTimeout(() => {
+                        selectedCards.forEach(card => {
+                            const elem = document.querySelector(`[data-card-id="${card.id}"]`);
+                            elem.classList.remove('selected');
+                            
+                            if (isMatch) {
+                                // ONLY mark the movie card as matched, allowing actors to be reused
+                                if (card.type === 'movie') {
+                                    elem.classList.add('matched');
+                                    // Update internal state to prevent matching this movie again
+                                    const originalCard = allCards.find(c => c.id === card.id);
+                                    if (originalCard) {
+                                        originalCard.isMatched = true; 
+                                    }
+                                }
+                            }
+                        });
+
+                        selectedCards = [];
+                        feedback.textContent = "";
+                        gameActive = true;
+                    }, 1000); // 1 second delay to see the result
+                }
+            }
+        }
+
+        function renderGame() {
+            gameGrid.innerHTML = ''; // Clear existing grid
+            
+            // To maintain a 4x4 grid appearance, we must ensure we always render 16 elements.
+            const cardsToRender = [];
+
+            // 1. Filter and identify which movie spots are taken by matched movies
+            allCards.forEach(card => {
+                if (card.type === 'movie' && card.isMatched) {
+                    // Placeholder for matched movie (invisible, but takes up grid space)
+                    const placeholder = { id: card.id, text: '', type: 'placeholder', isMatched: true };
+                    cardsToRender.push(placeholder);
+                } else if (!card.isMatched) {
+                    // Render all actors and unmatched movies
+                    cardsToRender.push(card);
+                }
+            });
+            
+            // 2. Add extra placeholders to fill up the grid (if starting cards < 16)
+            // Note: Starting cards is 16, so this check may not be strictly necessary 
+            // but is good for flexible grid design.
+            while (cardsToRender.length < 16) {
+                 cardsToRender.push({ id: 900 + cardsToRender.length, text: '', type: 'placeholder', isMatched: false });
+            }
+            
+            // 3. Shuffle the current set of visible/unmatched cards (including placeholders)
+            // Shuffle only the visible cards/placeholders to ensure matched ones stay put
+            shuffle(cardsToRender); 
+            
+            // 4. Render the current cards and placeholders
+            cardsToRender.forEach(card => {
+                const cardElement = document.createElement('div');
+                
+                if (card.type === 'placeholder') {
+                    // Invisible placeholders for matched slots or grid padding
+                    cardElement.className = 'card bg-transparent shadow-none pointer-events-none opacity-0';
+                } else {
+                    // Regular card
+                    let classes = `card bg-white hover:shadow-lg`;
+                    if (card.isMatched) {
+                        classes += ' matched';
+                    }
+                    cardElement.className = classes;
+                    cardElement.dataset.cardId = card.id;
+                    cardElement.textContent = card.text;
+                    cardElement.addEventListener('click', handleClick);
+                }
+
+                // We only render 16 cards total to fit the 4x4 grid.
+                if (gameGrid.children.length < 16) {
+                    gameGrid.appendChild(cardElement);
+                }
+            });
+        }
+        
+        // Function to shuffle the board without resetting the score/matches
+        function resetBoardLayout() {
+            // Clear selections
+            selectedCards = []; 
+            feedback.textContent = "";
+            renderGame();
+            gameActive = true;
+        }
+
+        function startGame() {
+            matchedGroups = 0;
+            scoreDisplay.textContent = `Score: 0 / ${MATCH_KEYS.length}`;
+            // Create a brand new set of cards
+            allCards = createInitialCards();
+            // Reset the board layout (which shuffles and renders)
+            resetBoardLayout();
+        }
+
+        function endGame() {
+            gameActive = false;
+            feedback.textContent = `🎉 You matched all 4 movies! Game complete!`;
+            feedback.classList.remove('incorrect');
+            feedback.classList.add('correct');
+        }
+
+        // --- Initialization ---
+        resetBtn.addEventListener('click', startGame);
+        shuffleBtn.addEventListener('click', resetBoardLayout);
+
+        // Start the game when the window loads
+        window.onload = startGame;
+
+    </script>
+</body>
+</html>
